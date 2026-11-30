@@ -53,8 +53,9 @@ function status(exams: { key: string; status: string }[], key: string) {
     bookings: [{ id: "r", doctorId: DOC, patientEmail: "a@x.com", slotStart: VISIT, courtesyKind: "retorno" }],
     notes: [],
   });
-  assert.equal(onlyReturn?.certainty, "incerta");
-  assert.match(onlyReturn?.certaintyReason || "", /retorno/i);
+  assert.equal(onlyReturn?.certainty, "confirmada");
+  assert.equal(onlyReturn?.bookingId, "r");
+  assert.match(onlyReturn?.certaintyReason || "", /primeira consulta/i);
 }
 
 {
@@ -64,7 +65,40 @@ function status(exams: { key: string; status: string }[], key: string) {
     notes: [{ id: "n1", doctorId: DOC, createdAt: VISIT, assessment: "DRC" }],
   });
   assert.equal(noteOnly?.source, "nota");
-  assert.equal(noteOnly?.certainty, "incerta");
+  assert.equal(noteOnly?.certainty, "confirmada");
+}
+
+{
+  const returnThenLater = pickFirstVisit({
+    doctorId: DOC,
+    bookings: [
+      { id: "r", doctorId: DOC, patientEmail: "a@x.com", slotStart: VISIT, courtesyKind: "retorno" },
+      { id: "b2", doctorId: DOC, patientEmail: "a@x.com", slotStart: "2024-09-01T10:00:00.000Z", careReason: "pressa" },
+    ],
+    notes: [],
+  });
+  assert.equal(returnThenLater?.bookingId, "r", "a primeira data é a primeira consulta, mesmo se veio marcada como retorno");
+  assert.equal(returnThenLater?.certainty, "confirmada");
+}
+
+{
+  const cadastroOnly = pickFirstVisit({
+    doctorId: DOC,
+    bookings: [],
+    notes: [],
+    registeredAt: "2024-01-01T00:00:00.000Z",
+  });
+  assert.equal(cadastroOnly, null, "cadastro sem atendimento não é primeira consulta");
+}
+
+{
+  const futureOnly = pickFirstVisit({
+    doctorId: DOC,
+    bookings: [{ id: "f", doctorId: DOC, patientEmail: "a@x.com", slotStart: "2099-01-01T10:00:00.000Z", careReason: "pressa" }],
+    notes: [],
+    now: Date.parse("2026-11-30T12:00:00.000Z"),
+  });
+  assert.equal(futureOnly, null, "consulta futura ainda não foi atendida");
 }
 
 {
@@ -85,7 +119,7 @@ function status(exams: { key: string; status: string }[], key: string) {
     bookings: [{ id: "b", doctorId: DOC, patientEmail: "a@x.com", slotStart: VISIT, careReason: "acompanhamento" }],
     notes: [],
   });
-  assert.equal(acompanhamento?.certainty, "provavel");
+  assert.equal(acompanhamento?.certainty, "confirmada");
 }
 
 /* --- exames trazidos vs pedidos depois (congelados na 1ª consulta) --- */

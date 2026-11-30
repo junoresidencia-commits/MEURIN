@@ -10,9 +10,9 @@ export type VisitCertainty = "confirmada" | "provavel" | "incerta";
 export type ExamStatus = "disponivel" | "nao_apresentado" | "solicitado_apos" | "sem_registro";
 
 export const VISIT_CERTAINTY_LABEL: Record<VisitCertainty, string> = {
-  confirmada: "Primeira consulta confirmada",
-  provavel: "Provável primeira consulta",
-  incerta: "Não foi possível confirmar que foi a primeira consulta",
+  confirmada: "Primeira consulta",
+  provavel: "Primeira consulta",
+  incerta: "Sem atendimento registrado",
 };
 
 export const CARE_REASON_LABEL: Record<string, string> = {
@@ -128,104 +128,72 @@ function tOf(iso: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+function isFutureSlot(iso: string, now: number): boolean {
+  const t = tOf(iso);
+  return t > now + ARRIVAL_GRACE_MS;
+}
+
 /**
- * Uma âncora por paciente: o primeiro atendimento NÃO-retorno.
- * Se só houver retorno registrado, usa esse horário e marca incerteza.
+ * Uma âncora por paciente: a primeira data em que foi atendido neste médico.
+ * Consulta marcada como retorno, acompanhamento ou só evolução conta igual —
+ * se foi o primeiro atendimento, é a primeira consulta.
+ * Cadastro sem atendimento não entra.
  */
 export function pickFirstVisit(input: {
   bookings: BookingLite[];
   notes: NoteLite[];
   doctorId: string;
   registeredAt?: string | null;
+  now?: number;
 }): FirstVisitAnchor | null {
+  const now = input.now ?? Date.now();
   const bookings = (input.bookings || [])
-    .filter((b) => !isCancelledVisit(b))
+    .filter((b) => !isCancelledVisit(b) && !isFutureSlot(b.slotStart, now))
     .sort((a, b) => a.slotStart.localeCompare(b.slotStart));
   const notes = (input.notes || [])
     .filter((n) => n.doctorId === input.doctorId)
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 
-  const firstNonReturn = bookings.find((b) => !isReturnBooking(b)) || null;
-  const firstAny = bookings[0] || null;
+  const firstBooking = bookings[0] || null;
   const firstNote = notes[0] || null;
+  if (!firstBooking && !firstNote) return null;
 
-  if (firstNonReturn) {
-    const noteSameDay = firstNote && Math.abs(tOf(firstNote.createdAt) - tOf(firstNonReturn.slotStart)) <= DAY;
-    const reason = firstNonReturn.careReason || "";
-    let certainty: VisitCertainty = "provavel";
-    let certaintyReason = "Primeiro horário registrado com este médico. O motivo padrão do agendamento não distingue consulta de retorno.";
-    if (reason === "pressa" || reason === "segunda_opiniao" || reason === "outro") {
-      certainty = "confirmada";
-      certaintyReason = `Primeiro atendimento registrado (${CARE_REASON_LABEL[reason] || reason}), sem retorno anterior.`;
-    } else if (firstNonReturn.courtesyKind === "gratis") {
-      certainty = "confirmada";
-      certaintyReason = "Primeira consulta (cortesia de consulta nova), sem retorno anterior.";
-    } else if (noteSameDay) {
-      certainty = "confirmada";
-      certaintyReason = "Primeiro horário e primeira evolução neste médico coincidem no mesmo dia.";
-    } else if (bookings.some((b) => isReturnBooking(b) && b.slotStart > firstNonReturn.slotStart)) {
-      certainty = "confirmada";
-      certaintyReason = "Há retorno posterior; este é o primeiro atendimento não-retorno.";
-    }
-    return {
-      visitAt: firstNonReturn.slotStart,
-      source: "booking",
-      bookingId: firstNonReturn.id,
-      noteId: noteSameDay ? firstNote!.id : firstNote && firstNote.createdAt <= firstNonReturn.slotStart ? firstNote.id : null,
-      careReason: firstNonReturn.careReason || null,
-      courtesyKind: firstNonReturn.courtesyKind || null,
-      locationName: firstNonReturn.locationName || null,
-      patientCity: firstNonReturn.patientCity || null,
-      certainty,
-      certaintyReason,
-    };
-  }
+  const bookT = firstBooking ? tOf(firstBooking.slotStart) : Number.POSITIVE_INFINITY;
+  const noteT = firstNote ? tOf(firstNote.createdAt) : Number.POSITIVE_INFINITY;
+  const noteFirst = Boolean(firstNote) && noteT < bookT;
+  const visitAt = noteFirst ? firstNote!.createdAt : firstBooking!.slotStart;
+  const noteSameDay = Boolean(firstNote && firstBooking && Math.abs(noteT - bookT) <= DAY);
 
-  if (firstAny && isReturnBooking(firstAny)) {
-    return {
-      visitAt: firstAny.slotStart,
-      source: "booking",
-      bookingId: firstAny.id,
-      noteId: firstNote?.id || null,
-      careReason: firstAny.careReason || null,
-      courtesyKind: firstAny.courtesyKind || null,
-      locationName: firstAny.locationName || null,
-      patientCity: firstAny.patientCity || null,
-      certainty: "incerta",
-      certaintyReason: "O único atendimento registrado é um retorno. Não dá para confirmar que foi a primeira consulta.",
-    };
-  }
+  const reason = firstBooking && !noteFirst ? firstBooking.careReason || "" : "";
+  const reasonBit = reason && CARE_REASON_LABEL[reason] ? ` (${CARE_REASON_LABEL[reason]})` : "";
 
-  if (firstNote) {
+  if (noteFirst) {
     return {
-      visitAt: firstNote.createdAt,
+      visitAt,
       source: "nota",
       bookingId: null,
-      noteId: firstNote.id,
+      noteId: firstNote!.id,
       careReason: null,
       courtesyKind: null,
       locationName: null,
       patientCity: null,
-      certainty: "incerta",
-      certaintyReason: "Há evolução neste médico, mas não há consulta agendada. Não dá para confirmar que foi a primeira consulta.",
+      certainty: "confirmada",
+      certaintyReason: "Primeira evolução neste médico — essa data é a primeira consulta.",
     };
   }
 
-  if (input.registeredAt) {
-    return {
-      visitAt: input.registeredAt,
-      source: "cadastro",
-      bookingId: null,
-      noteId: null,
-      careReason: null,
-      courtesyKind: null,
-      locationName: null,
-      patientCity: null,
-      certainty: "incerta",
-      certaintyReason: "Paciente cadastrado, sem consulta nem evolução. Data de cadastro usada só como referência.",
-    };
-  }
-  return null;
+  return {
+    visitAt,
+    source: "booking",
+    bookingId: firstBooking!.id,
+    noteId: noteSameDay ? firstNote!.id : firstNote && noteT <= bookT ? firstNote.id : null,
+    careReason: firstBooking!.careReason || null,
+    courtesyKind: firstBooking!.courtesyKind || null,
+    locationName: firstBooking!.locationName || null,
+    patientCity: firstBooking!.patientCity || null,
+    certainty: "confirmada",
+    certaintyReason: `Primeiro atendimento registrado neste médico${reasonBit}. Essa data é a primeira consulta.`,
+  };
 }
 
 export function identityKey(cpf?: string | null, clinicalKey?: string | null): string {
