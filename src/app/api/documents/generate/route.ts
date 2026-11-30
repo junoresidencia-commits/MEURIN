@@ -12,6 +12,7 @@ import { writeAudit } from "@/lib/patient-shares-store";
 import { jsonUtf8 } from "@/lib/json-utf8";
 import { todayBr } from "@/lib/pdf-winansi";
 import { getLme } from "@/lib/lme-store";
+import { applyPrescriptionMeds } from "@/lib/prescription-apply";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -241,11 +242,26 @@ export async function POST(req: Request) {
       console.error("[documents/generate] audit", err);
     }
 
+    let meds: string[] = [];
+    if (type === "receita") {
+      try {
+        meds = await applyPrescriptionMeds({
+          patientKey: access.key,
+          doctorId,
+          doctorName: doctor.name,
+          body: filledContent,
+        });
+      } catch (err) {
+        console.warn("[documents/generate] meds", err instanceof Error ? err.message : err);
+      }
+    }
+
     return jsonUtf8({
       ok: true,
       id: doc.id,
       pdfUrl: `/api/documents/${doc.id}/pdf`,
       reused: Boolean(existing),
+      meds,
       warning: letterheadWarning ? "Papel timbrado indisponível no momento. O documento foi gerado em papel branco." : undefined,
     }, existing ? 200 : 201);
   } catch (err) {
