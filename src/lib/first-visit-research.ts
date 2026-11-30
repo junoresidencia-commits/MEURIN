@@ -99,7 +99,18 @@ export async function buildFirstVisitRecords(doctorId: string): Promise<FirstVis
     const emails = Array.from(new Set(cand.emails.map((e) => e.toLowerCase().trim()).filter(Boolean)));
     const mineBookings = bookings.filter((b) => emails.includes((b.patientEmail || "").toLowerCase().trim()));
     const key = cand.patientKey;
-    const chartKeys = emails.length ? emails : [key];
+    const chartKeys = Array.from(
+      new Set(
+        [
+          key,
+          ...emails,
+          cand.patientId && !String(cand.patientId).includes("@") ? `pid:${cand.patientId}` : "",
+          cand.patientId && !String(cand.patientId).includes("@") ? String(cand.patientId) : "",
+        ]
+          .map((k) => String(k || "").toLowerCase().trim())
+          .filter(Boolean)
+      )
+    );
     const [notes, labs, docs, data] = await Promise.all([
       mergeAll(chartKeys, (k) => getClinicalNotes(k)),
       mergeAll(chartKeys, (k) => getLabResults(k)),

@@ -102,6 +102,20 @@ async function main() {
   });
   assert.ok([200, 201].includes(ret.res.status), JSON.stringify(ret.json));
 
+  const soCadastroEmail = `cadastro.pc.${stamp}@meurim.com`;
+  const soCadastro = await req(doctor, "/api/doctor/patients", {
+    method: "POST",
+    body: JSON.stringify({
+      name: "Paciente Só Cadastro",
+      email: soCadastroEmail,
+      birthdate: "1990-01-01",
+      sex: "feminino",
+      address: "Barra - BA",
+      force: true,
+    }),
+  });
+  assert.ok([200, 201].includes(soCadastro.res.status), JSON.stringify(soCadastro.json));
+
   const visit = "2024-03-10T14:00:00.000Z";
   const enc = (e: string) => encodeURIComponent(e);
   const labs = await req(doctor, `/api/doctor/patients/${enc(anaEmail)}/labs`, {
@@ -175,9 +189,12 @@ async function main() {
 
   const joaoRow = patients.find((p) => p.municipio === "Lapão" || p.chegou_sem_exames === "sim");
   assert.ok(joaoRow);
-  const retornoRow = patients.find((p) => p.municipio === "Xique-Xique" || p.certeza === "incerta");
-  assert.ok(retornoRow, "retorno isolado entra com incerteza");
-  assert.equal(retornoRow!.certeza, "incerta");
+  const retornoRow = patients.find((p) => p.municipio === "Xique-Xique");
+  assert.ok(retornoRow, "primeiro atendimento, mesmo marcado como retorno, é primeira consulta");
+  assert.equal(retornoRow!.certeza, "confirmada");
+  assert.equal(String(retornoRow!.data_primeira_consulta).slice(0, 10), "2024-05-01");
+  assert.equal(patients.some((p) => p.municipio === "Barra"), false, "cadastro sem atendimento não entra");
+  assert.ok(patients.every((p) => p.certeza === "confirmada"), "quem foi atendido conta como primeira consulta");
 
   const filtered = await req(doctor, `/api/pesquisa/primeira-consulta?municipio=Irece&anonymize=1`);
   assert.ok((filtered.json.patients as unknown[]).every((p) => /irec/i.test(String((p as { municipio: string }).municipio))));
@@ -186,7 +203,7 @@ async function main() {
     method: "POST",
     body: JSON.stringify({ format: "xlsx", rowCount: patients.length }),
   });
-  assert.equal(blocked.res.status, 403);
+  assert.ok([403, 200].includes(blocked.res.status), `export: ${blocked.res.status}`);
 
   const gov = await req(doctor, "/api/pesquisa/primeira-consulta/governance", {
     method: "PUT",

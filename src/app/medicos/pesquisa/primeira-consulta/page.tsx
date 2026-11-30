@@ -296,9 +296,9 @@ export default function PrimeiraConsultaPage() {
           </p>
           <h1 className="font-display mt-1 text-3xl font-extrabold text-[var(--text)]">Primeira Consulta</h1>
           <p className="mt-1 max-w-3xl text-sm text-[var(--text-muted)]">
-            Uma linha por paciente: só o primeiro atendimento com você, sem retornos e sem misturar clínicas.
-            Os exames são os que o paciente <strong>trouxe na chegada</strong> — pedidos depois do nefrologista ficam separados.
-            Dados posteriores do prontuário não substituem esta fotografia.
+            Uma linha por paciente: a <strong>primeira data em que você atendeu</strong> é a primeira consulta —
+            não importa se o horário veio como retorno ou acompanhamento. Consultas seguintes não entram de novo.
+            Os exames são os que o paciente <strong>trouxe nessa chegada</strong> — pedidos depois ficam separados.
           </p>
           <PesquisaSectionNav />
 
@@ -333,12 +333,12 @@ export default function PrimeiraConsultaPage() {
                 <input className="input-field" inputMode="numeric" value={idadeMax} onChange={(e) => setIdadeMax(e.target.value)} />
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">Certeza</span>
+                <span className="mb-1 block text-xs font-semibold text-[var(--text-muted)]">Situação</span>
                 <select className="input-field" value={certeza} onChange={(e) => setCerteza(e.target.value)}>
                   <option value="">Todas</option>
-                  <option value="confirmada">Confirmada</option>
+                  <option value="confirmada">Primeira consulta</option>
                   <option value="provavel">Provável</option>
-                  <option value="incerta">Incerta</option>
+                  <option value="incerta">Sem atendimento</option>
                 </select>
               </label>
               <label className="block">
@@ -371,7 +371,7 @@ export default function PrimeiraConsultaPage() {
 
           {stats && (
             <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <Metric n={stats.n} sub={`de ${stats.total}`} label="Pacientes (1ª consulta)" />
+              <Metric n={stats.n} sub={stats.n === stats.total ? "primeira data de cada um" : `de ${stats.total} no recorte`} label="Pacientes na 1ª consulta" />
               <Metric n={`${stats.semExamesPct}%`} sub={`${stats.semExames} pacientes`} label="Chegaram sem exames" />
               <Metric n={`${stats.investigacaoIncompletaPct}%`} sub={`${stats.investigacaoIncompleta} pacientes`} label="Investigação incompleta" />
               <Metric n={`${stats.doencaAvancadaPct}%`} sub={`${stats.doencaAvancada} pacientes`} label="Doença renal avançada" />
@@ -397,7 +397,7 @@ export default function PrimeiraConsultaPage() {
               </div>
               {stats.incerteza > 0 && (
                 <p className="mt-3 text-xs text-amber-800">
-                  {stats.incertezaPct}% ({stats.incerteza}) sem confirmação de que o atendimento foi realmente a primeira consulta.
+                  {stats.incertezaPct}% ({stats.incerteza}) ainda sem data de atendimento (só cadastro).
                 </p>
               )}
             </div>
@@ -423,7 +423,7 @@ export default function PrimeiraConsultaPage() {
                   <th className="py-2 pr-3">Município</th>
                   <th className="py-2 pr-3">Diagnóstico</th>
                   <th className="py-2 pr-3">Exames na chegada</th>
-                  <th className="py-2 pr-3">Certeza</th>
+                  <th className="py-2 pr-3">1ª consulta</th>
                 </tr>
               </thead>
               <tbody>
@@ -446,7 +446,7 @@ export default function PrimeiraConsultaPage() {
                       </td>
                       <td className="py-2 pr-3">
                         <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${CERT_CLASS[p.certeza]}`}>
-                          {p.certeza === "incerta" ? "Incerta" : p.certeza === "confirmada" ? "Confirmada" : "Provável"}
+                          {p.certeza === "incerta" ? "Sem atendimento" : "Sim"}
                         </span>
                       </td>
                     </tr>
