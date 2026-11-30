@@ -17,6 +17,8 @@ import {
   relatorioFromLme,
   writeLmeDocDraft,
 } from "@/lib/complementary-docs";
+import { clearDocumentDraft, readDocumentDraft, readLastDocumentType, writeDocumentDraft } from "@/lib/document-draft";
+import { extractPrescriptionLines } from "@/lib/prescription-meds";
 
 const TEMPLATE_TYPES = ["receita", "exame", "relatorio"];
 
@@ -55,6 +57,7 @@ function ComporDocumentoInner() {
   const [status, setStatus] = useState<string>("");
   const [signedDocId, setSignedDocId] = useState<string | null>(null);
   const [draftHint, setDraftHint] = useState("");
+  const [draftReady, setDraftReady] = useState(false);
 
   const load = useCallback(async () => {
     const r = await fetch("/api/doctor/letterheads").then((x) => x.json());
@@ -95,6 +98,30 @@ function ComporDocumentoInner() {
     if (!lmeId || !content.trim()) return;
     writeLmeDocDraft(lmeId, type, { title, body: content });
   }, [lmeId, type, title, content]);
+
+  useEffect(() => {
+    if (lmeId || sp.get("body")) {
+      setDraftReady(true);
+      return;
+    }
+    const last = readLastDocumentType(patientParam);
+    const t = TYPES.some((x) => x.id === last) ? last! : initialType;
+    if (t !== type) setType(t);
+    const draft = readDocumentDraft(patientParam, t);
+    if (draft?.body) {
+      setTitle((x) => x || draft.title);
+      setContent((c) => c || draft.body);
+      setDraftHint("Rascunho recuperado — a receita não se perdeu.");
+    }
+    setDraftReady(true);
+  // Só na abertura, para não sobrescrever o que o médico está digitando.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [patientParam, initialType, lmeId]);
+
+  useEffect(() => {
+    if (lmeId || !draftReady) return;
+    writeDocumentDraft(patientParam, type, { title, body: content });
+  }, [draftReady, lmeId, patientParam, type, title, content]);
 
   function payload(preview: boolean) {
     return {
@@ -139,12 +166,16 @@ function ComporDocumentoInner() {
         body: JSON.stringify(payload(false)),
       });
       if (!res.ok) throw new FriendlyError(await readApiError(res, DOC_PDF_USER_ERROR));
-      const d = (await res.json().catch(() => ({}))) as { id?: string; warning?: string };
+      const d = (await res.json().catch(() => ({}))) as { id?: string; warning?: string; meds?: string[] };
       if (!d.id) throw new FriendlyError(DOC_PDF_USER_ERROR);
       setSavedId(d.id); setStatus("final"); setSignedDocId(null);
       setPreviewUrl(`/api/documents/${d.id}/pdf`);
       if (lmeId) clearLmeDocDraft(lmeId, type);
-      setMsg(d.warning || "Documento gerado e salvo no prontuário.");
+      clearDocumentDraft(patientParam, type);
+      const meds = Array.isArray(d.meds) && d.meds.length ? d.meds : type === "receita" ? extractPrescriptionLines(content) : [];
+      if (d.warning) setMsg(d.warning);
+      else if (meds.length && type === "receita") setMsg(`Documento salvo no prontuário. Receita: ${meds.join(" · ")}.`);
+      else setMsg("Documento gerado e salvo no prontuário.");
     } catch (e) {
       setMsg(toFriendlyMessage(e, DOC_PDF_USER_ERROR));
     } finally { setBusy(false); }
@@ -185,7 +216,7 @@ function ComporDocumentoInner() {
       <p className="mt-1 text-[var(--text-muted)]">
         {lmeId
           ? "Preenchido a partir da LME. Revise o texto, pré-visualize e gere o PDF. O rascunho fica guardado se você voltar."
-          : "Escolha o papel timbrado, escreva o conteúdo, pré-visualize e gere o PDF."}
+          : "Escolha o papel timbrado, escreva o conteúdo e gere o PDF. A receita fica no prontuário, com os remédios identificados."}
       </p>
       {draftHint && <p className="mt-2 text-sm font-semibold text-[var(--gold)]">{draftHint}</p>}
 

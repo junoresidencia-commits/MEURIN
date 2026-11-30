@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { TemplatePicker } from "@/components/TemplatePicker";
 import { fetchPdfBlob } from "@/lib/doc-pdf-client";
-import { FriendlyError, toFriendlyMessage } from "@/lib/user-errors";
+import { FriendlyError, toFriendlyMessage, encodePatientParam } from "@/lib/user-errors";
 import { SignDocumentPanel } from "@/components/SignDocumentFlow";
+import { extractPrescriptionLines } from "@/lib/prescription-meds";
+import { clearAvulsoDraft, readAvulsoDraft, writeAvulsoDraft } from "@/lib/document-draft";
 
 type Doctor = {
   name: string;
@@ -19,6 +21,18 @@ type Doctor = {
 type Letterhead = { id: string; name: string; isDefault: boolean; active: boolean };
 
 type DocType = "receita" | "exame" | "relatorio";
+
+type AvulsoDoc = {
+  id: string;
+  type: string;
+  title: string;
+  createdAt: string;
+  pdfUrl: string | null;
+  linked: boolean;
+  patientKey: string;
+  meds: string[];
+  summary: string;
+};
 
 const TYPE_LABEL: Record<DocType, string> = {
   receita: "Receita médica",
@@ -46,8 +60,13 @@ export default function DocumentoAvulsoPage() {
   const [letterheadId, setLetterheadId] = useState<string>(NO_LETTERHEAD);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [savedNote, setSavedNote] = useState("");
   const [pdfBlob, setPdfBlob] = useState<Blob | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const [history, setHistory] = useState<AvulsoDoc[]>([]);
+  const [draftHint, setDraftHint] = useState("");
+  const [draftReady, setDraftReady] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -64,9 +83,32 @@ export default function DocumentoAvulsoPage() {
       setLetterheads(list);
       const def = list.find((l) => l.isDefault) || list[0];
       setLetterheadId(def ? def.id : NO_LETTERHEAD);
+      const draft = readAvulsoDraft();
+      if (draft?.body) {
+        if (draft.type === "receita" || draft.type === "exame" || draft.type === "relatorio") {
+          setType(draft.type);
+        }
+        setPatientName(draft.patientName || "");
+        setBody(draft.body);
+        setPhone(draft.phone || "");
+        setDraftHint("Rascunho recuperado — o texto da receita não se perdeu.");
+      }
       setLoading(false);
+      setDraftReady(true);
     })();
   }, [router]);
+
+  useEffect(() => {
+    fetch("/api/documents/avulso", { credentials: "include" })
+      .then((r) => r.json())
+      .then((d) => setHistory(Array.isArray(d.documents) ? d.documents : []))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!draftReady) return;
+    writeAvulsoDraft({ type, patientName, body, phone });
+  }, [draftReady, type, patientName, body, phone]);
 
   const dateLabel = new Date().toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" });
   const credential = doctor ? [doctor.crm, doctor.rqe ? `RQE ${doctor.rqe}` : ""].filter(Boolean).join(" · ") : "";
@@ -75,6 +117,7 @@ export default function DocumentoAvulsoPage() {
     if (!doctor || !body.trim()) return;
     setBusy(true);
     setError("");
+    setSavedNote("");
     try {
       const res = await fetch("/api/documents/avulso", {
         method: "POST",
@@ -93,6 +136,29 @@ export default function DocumentoAvulsoPage() {
       const url = URL.createObjectURL(blob);
       setPdfBlob(blob);
       setPdfUrl(url);
+      const docId = res.headers.get("x-meurim-document-id");
+      const linked = res.headers.get("x-meurim-linked") === "1";
+      const patientKey = res.headers.get("x-meurim-patient-key") || "";
+      setSavedId(docId);
+      const meds = type === "receita" ? extractPrescriptionLines(body) : [];
+      if (res.headers.get("x-meurim-warning") === "persist-failed") {
+        setSavedNote("PDF gerado, mas não deu para gravar no histórico. Tente gerar de novo.");
+      } else if (linked && patientKey) {
+        setSavedNote(
+          meds.length
+            ? `Salvo no prontuário. Receita: ${meds.join(" · ")}.`
+            : "Documento salvo no prontuário deste paciente."
+        );
+      } else {
+        setSavedNote(
+          meds.length
+            ? `Documento salvo. Receita: ${meds.join(" · ")}. Fica neste histórico${patientName.trim() ? " (nome não bateu com um cadastro único)" : ""}.`
+            : "Documento salvo neste histórico. Informe o nome completo do paciente para ir ao prontuário."
+        );
+      }
+      clearAvulsoDraft();
+      const hist = await fetch("/api/documents/avulso", { credentials: "include" }).then((r) => r.json()).catch(() => null);
+      if (hist && Array.isArray(hist.documents)) setHistory(hist.documents);
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       if (!opened) {
         const a = document.createElement("a");
@@ -103,7 +169,6 @@ export default function DocumentoAvulsoPage() {
         a.click();
         a.remove();
       }
-      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (e) {
       setError(toFriendlyMessage(e instanceof Error ? new FriendlyError(e.message) : e, "Não foi possível gerar o documento. Tente novamente."));
     } finally {
@@ -130,9 +195,10 @@ export default function DocumentoAvulsoPage() {
       <Link href="/medicos/painel" className="text-sm font-semibold text-[var(--gold)]">← Painel</Link>
       <h1 className="font-display mt-3 text-3xl font-extrabold text-[var(--text)]">Documento avulso</h1>
       <p className="mt-1 text-sm text-[var(--text-muted)]">
-        Gere uma receita, pedido de exame ou relatório rápido — sem precisar abrir um paciente. Sai sobre o seu
-        <b> papel timbrado</b> salvo, pronto para baixar, imprimir ou enviar no WhatsApp.
+        Gere uma receita, pedido de exame ou relatório rápido. O PDF fica salvo neste histórico; se o nome bater com
+        um paciente seu, a receita entra no prontuário com os remédios identificados.
       </p>
+      {draftHint && <p className="mt-2 text-sm font-semibold text-[var(--gold)]">{draftHint}</p>}
 
       {letterheads.length === 0 && (
         <div className="panel mt-6 border-[var(--border-gold)] bg-[var(--gold-soft)]">
@@ -187,16 +253,17 @@ export default function DocumentoAvulsoPage() {
           <input className="input-field" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Ex.: 73999998888" />
         </label>
         {error && <p className="text-sm font-semibold text-[var(--danger)]">{error}</p>}
+        {savedNote && <p className="text-sm font-semibold text-[var(--gold)]">{savedNote}</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="btn-gold" onClick={() => void generatePdf()} disabled={busy || !body.trim()} aria-busy={busy}>
-            {busy ? "Preparando documento…" : "Gerar PDF (timbrado)"}
+            {busy ? "Preparando documento…" : "Gerar PDF e salvar"}
           </button>
           <button type="button" className="btn-ghost" onClick={shareWhatsApp} disabled={!body.trim()}>Enviar no WhatsApp</button>
         </div>
         {pdfBlob && (
           <SignDocumentPanel
             pdfBlob={pdfBlob}
-            pdfHref={pdfUrl}
+            pdfHref={savedId ? `/api/documents/${savedId}/pdf` : pdfUrl}
             documentType={type}
             title={TYPE_LABEL[type]}
             filename={`${type}-meu-rim.pdf`}
@@ -222,8 +289,44 @@ export default function DocumentoAvulsoPage() {
           {body || <span className="text-[var(--text-muted)]">O conteúdo aparecerá aqui…</span>}
         </div>
         <p className="mt-8 text-center text-[11px] text-[var(--text-muted)]">
-          Prévia apenas do texto. Clique em <b>Gerar PDF (timbrado)</b> para o documento final sobre o seu papel timbrado.
+          Prévia apenas do texto. Clique em <b>Gerar PDF e salvar</b> para o documento final sobre o seu papel timbrado.
         </p>
+      </div>
+
+      <p className="mt-8 text-xs font-bold uppercase tracking-wider text-[var(--gold)]">Documentos recentes</p>
+      {history.length === 0 && (
+        <p className="mt-2 text-sm text-[var(--text-muted)]">Nenhum documento salvo ainda. Ao gerar o PDF, ele fica aqui.</p>
+      )}
+      <div className="mt-3 space-y-2">
+        {history.map((d) => (
+          <div key={d.id} className="panel flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-semibold text-[var(--text)]">{d.title}</p>
+              <p className="text-xs text-[var(--text-muted)]">
+                {TYPE_LABEL[d.type as DocType] || d.type}
+                {" · "}
+                {new Date(d.createdAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}
+                {" · "}
+                {d.linked ? "No prontuário" : "Avulso"}
+              </p>
+              {(d.summary || d.meds?.length) ? (
+                <p className="mt-1 text-sm text-[var(--text-soft)]">{d.summary || d.meds.join(" · ")}</p>
+              ) : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-3">
+              {d.linked && (
+                <Link href={`/medicos/paciente/${encodePatientParam(d.patientKey)}?tab=documentos`} className="text-sm font-semibold text-[var(--gold)]">
+                  Prontuário
+                </Link>
+              )}
+              {d.pdfUrl && (
+                <a href={d.pdfUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-[var(--gold)]">
+                  Abrir PDF →
+                </a>
+              )}
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );

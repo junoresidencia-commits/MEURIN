@@ -41,7 +41,9 @@
     "check:patient-password": "env -u NEXT_PUBLIC_SUPABASE_URL -u SUPABASE_SERVICE_ROLE_KEY NODE_OPTIONS='--require ./scripts/shim-server-only.cjs' npx tsx scripts/test-patient-password.ts",
     "check:patient-password-http": "env -u NEXT_PUBLIC_SUPABASE_URL -u SUPABASE_SERVICE_ROLE_KEY NODE_OPTIONS='--require ./scripts/shim-server-only.cjs' npx tsx scripts/test-patient-password-http.ts",
     "check:attendant-create-patient": "env -u NEXT_PUBLIC_SUPABASE_URL -u SUPABASE_SERVICE_ROLE_KEY NODE_OPTIONS='--require ./scripts/shim-server-only.cjs' npx tsx scripts/test-attendant-create-patient.ts",
-    "check:attendant-agenda": "npx tsx scripts/test-attendant-agenda.ts"
+    "check:attendant-agenda": "npx tsx scripts/test-attendant-agenda.ts",
+    "check:prescription-meds": "npx tsx scripts/test-prescription-meds.ts",
+    "check:prescription-http": "env -u NEXT_PUBLIC_SUPABASE_URL -u SUPABASE_SERVICE_ROLE_KEY npx tsx scripts/test-prescription-http.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.110.3",

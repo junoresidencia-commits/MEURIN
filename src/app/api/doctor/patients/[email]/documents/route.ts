@@ -3,6 +3,7 @@ import { getDoctorSessionId } from "@/lib/auth";
 import { getDoctorById } from "@/lib/store";
 import { addDocument, type DocumentType } from "@/lib/patient-store";
 import { resolvePatientAccess } from "@/lib/doctor-access";
+import { applyPrescriptionMeds } from "@/lib/prescription-apply";
 
 const TYPES = ["receita", "exame", "relatorio"] as const satisfies readonly DocumentType[];
 const DEFAULT_TITLE: Record<(typeof TYPES)[number], string> = {
@@ -53,5 +54,19 @@ export async function POST(
     sourceLmeId: bodyReq.sourceLmeId ? String(bodyReq.sourceLmeId) : null,
   });
 
-  return NextResponse.json({ document: doc }, { status: 201 });
+  let meds: string[] = [];
+  if (type === "receita") {
+    try {
+      meds = await applyPrescriptionMeds({
+        patientKey: access.key,
+        doctorId: doctor.id,
+        doctorName: doctor.name,
+        body,
+      });
+    } catch (err) {
+      console.warn("[patients/documents] meds", err instanceof Error ? err.message : err);
+    }
+  }
+
+  return NextResponse.json({ document: doc, meds }, { status: 201 });
 }

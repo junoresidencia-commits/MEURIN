@@ -39,6 +39,7 @@ import { PatientFinancePanel } from "@/components/PatientFinancePanel";
 import { PatientRisksPanel } from "@/components/calculators/PatientRisksPanel";
 import { firstLabTestKey, parseFaltantesQuery, wantsChartEdit } from "@/lib/research-missing";
 import { RESEARCH_VARS_BY_KEY } from "@/lib/research-fields";
+import { prescriptionSummary } from "@/lib/prescription-meds";
 
 type Lab = { id: string; testKey: string; value: number; unit?: string | null; measuredAt: string };
 type Upload = { id: string; name: string; category?: string | null; examDate?: string | null; signedUrl?: string | null };
@@ -104,6 +105,7 @@ type Doc = {
   id: string;
   type: string;
   title: string;
+  body?: string | null;
   sharedWithPatient: boolean;
   createdAt: string;
   status?: string | null;
@@ -1001,6 +1003,9 @@ export default function ProntuarioPage() {
                     <p className="text-xs text-[var(--text-muted)]">
                       {docTypeLabel(d.type)} · {fmt(d.createdAt)} · {digitalSignatureLabel(d)}
                     </p>
+                    {d.type === "receita" && prescriptionSummary(d.body || "") ? (
+                      <p className="mt-1 text-sm text-[var(--text-soft)]">Receita: {prescriptionSummary(d.body || "")}</p>
+                    ) : null}
                   </a>
                   <div className="flex shrink-0 items-center gap-3">
                     <a href={d.pdfPath ? `/api/documents/${d.id}/pdf` : `/documento/${d.id}`} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-[var(--gold)]">Abrir PDF →</a>

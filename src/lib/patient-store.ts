@@ -587,6 +587,38 @@ export async function getDocuments(
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** Últimos documentos emitidos por este médico (prontuário e avulsos). */
+export async function listDocumentsByDoctor(
+  doctorId: string,
+  { limit = 80 }: { limit?: number } = {}
+): Promise<ClinicalDocument[]> {
+  const id = doctorId.trim();
+  if (!id) return [];
+  const cap = Math.min(Math.max(limit, 1), 200);
+
+  if (supabaseActive("documents")) {
+    const supabase = getSupabaseAdmin()!;
+    const { data, error } = await supabase
+      .from("documents")
+      .select("*")
+      .eq("doctor_id", id)
+      .order("created_at", { ascending: false })
+      .limit(cap);
+    if (error) {
+      if (isMissingTableError(error)) missingTables.add("documents");
+      else throw error;
+    } else {
+      return (data ?? []).map((r) => mapDocumentRow(r as Record<string, unknown>));
+    }
+  }
+
+  const file = await readFile();
+  return file.documents
+    .filter((d) => d.doctorId === id)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, cap);
+}
+
 /* --------------------------- Exames laboratoriais --------------------------- */
 
 export interface LabResult {
