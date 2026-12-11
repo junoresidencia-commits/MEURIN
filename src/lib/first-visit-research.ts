@@ -1,7 +1,7 @@
 import "server-only";
 import { listPatientsByDoctor, clinicalKey } from "./patients-store";
 import { listBookingsForDoctor } from "./store";
-import { getClinicalNotes, getLabResults, getDocuments, getPatientData } from "./patient-store";
+import { getPatientData, getAllLabsByEmails, getDocumentsByEmails, getNotesByEmails } from "./patient-store";
 import { listUploads } from "./uploads-store";
 import { identityKey, pickFirstVisit } from "./first-visit";
 import {
@@ -94,54 +94,83 @@ export async function buildFirstVisitRecords(doctorId: string): Promise<FirstVis
     });
   }
 
+  const allEmails = Array.from(
+    new Set([...byIdentity.values()].flatMap((c) => c.emails.map((e) => e.toLowerCase().trim()).filter(Boolean)))
+  );
+  const [notesMap, labsMap, docsMap] = await Promise.all([
+    getNotesByEmails(allEmails),
+    getAllLabsByEmails(allEmails),
+    getDocumentsByEmails(allEmails),
+  ]);
+
   const records: FirstVisitRecord[] = [];
-  for (const cand of byIdentity.values()) {
-    const emails = Array.from(new Set(cand.emails.map((e) => e.toLowerCase().trim()).filter(Boolean)));
-    const mineBookings = bookings.filter((b) => emails.includes((b.patientEmail || "").toLowerCase().trim()));
-    const key = cand.patientKey;
-    const chartKeys = emails.length ? emails : [key];
-    const [notes, labs, docs, data] = await Promise.all([
-      mergeAll(chartKeys, (k) => getClinicalNotes(k)),
-      mergeAll(chartKeys, (k) => getLabResults(k)),
-      mergeAll(chartKeys, (k) => getDocuments(k)),
-      mergeVitals(chartKeys),
-    ]);
-    const uploads = await mergeAll(chartKeys, (k) => listUploads(k).catch(() => []));
+  const cands = [...byIdentity.values()];
+  const CHUNK = 20;
+  for (let i = 0; i < cands.length; i += CHUNK) {
+    const slice = cands.slice(i, i + CHUNK);
+    const part = await Promise.all(
+      slice.map(async (cand) => {
+        const emails = Array.from(new Set(cand.emails.map((e) => e.toLowerCase().trim()).filter(Boolean)));
+        const mineBookings = bookings.filter((b) => emails.includes((b.patientEmail || "").toLowerCase().trim()));
+        const key = cand.patientKey;
+        const chartKeys = emails.length ? emails : [key];
+        const notes = mergeFromMap(notesMap, chartKeys);
+        const labs = mergeFromMap(labsMap, chartKeys);
+        const docs = mergeFromMap(docsMap, chartKeys);
+        const [data, uploads] = await Promise.all([
+          mergeVitals(chartKeys),
+          mergeAll(chartKeys, (k) => listUploads(k).catch(() => [])),
+        ]);
 
-    const anchor = pickFirstVisit({
-      bookings: mineBookings,
-      notes,
-      doctorId,
-      registeredAt: cand.registeredAt,
-    });
-    if (!anchor) continue;
+        const anchor = pickFirstVisit({
+          bookings: mineBookings,
+          notes,
+          doctorId,
+          registeredAt: cand.registeredAt,
+        });
+        if (!anchor) return null;
 
-    records.push(
-      extractFirstVisitRecord({
-        patientId: cand.patientId,
-        patientKey: key,
-        identityKey: cand.identity,
-        name: cand.name,
-        birthdate: cand.birthdate,
-        ageYears: cand.ageYears,
-        ageReportedAt: cand.ageReportedAt,
-        sex: cand.sex,
-        address: cand.address,
-        diseases: cand.diseases,
-        medications: cand.medications,
-        anchor,
-        notes,
-        labs,
-        docs,
-        uploads,
-        vitals: data,
-        doctorId,
+        return extractFirstVisitRecord({
+          patientId: cand.patientId,
+          patientKey: key,
+          identityKey: cand.identity,
+          name: cand.name,
+          birthdate: cand.birthdate,
+          ageYears: cand.ageYears,
+          ageReportedAt: cand.ageReportedAt,
+          sex: cand.sex,
+          address: cand.address,
+          diseases: cand.diseases,
+          medications: cand.medications,
+          anchor,
+          notes,
+          labs,
+          docs,
+          uploads,
+          vitals: data,
+          doctorId,
+        });
       })
     );
+    for (const row of part) if (row) records.push(row);
   }
 
   records.sort((a, b) => a.visitAt.localeCompare(b.visitAt));
   return records;
+}
+
+function mergeFromMap<T extends { id?: string }>(map: Map<string, T[]>, keys: string[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const k of keys) {
+    for (const row of map.get(k) || []) {
+      const id = String(row.id || JSON.stringify(row));
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push(row);
+    }
+  }
+  return out;
 }
 
 async function mergeAll<T extends { id?: string }>(keys: string[], load: (k: string) => Promise<T[]>): Promise<T[]> {

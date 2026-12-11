@@ -56,6 +56,12 @@ export const FITA_OPTIONS: { value: string; label: string }[] = [
   { value: "4+", label: "4+" },
 ];
 
+export const SOROLOGIA_OPTIONS: { value: string; label: string }[] = [
+  { value: "negativo", label: "Negativo / não reagente" },
+  { value: "positivo", label: "Positivo / reagente" },
+  { value: "indeterminado", label: "Indeterminado" },
+];
+
 export interface FieldDef {
   key: string;
   label: string;
@@ -138,9 +144,13 @@ export const CLINICAL_FIELDS: FieldDef[] = [
   { key: "glicosuria_fita", label: "Glicosúria (fita)", kind: "select", group: "Exame de urina (fita)", options: FITA_OPTIONS, description: "Achado de glicose na urina na fita reagente (em cruzes)." },
   // Resumo clínico (texto livre) — usado como variável "resumo" na pesquisa.
   { key: "resumo", label: "Resumo clínico", kind: "text", group: "Resumo", description: "Resumo da situação clínica do paciente (texto livre). Usado como variável de pesquisa 'resumo'." },
+  { key: "hbsag", label: "HBsAg", kind: "select", group: "Sorologias", options: SOROLOGIA_OPTIONS, description: "Campo vazio = sem registro. Não inferir negativo pela ausência." },
+  { key: "anti_hbs", label: "Anti-HBs", kind: "select", group: "Sorologias", options: SOROLOGIA_OPTIONS, description: "Campo vazio = sem registro. Não inferir negativo pela ausência." },
+  { key: "anti_hcv", label: "Anti-HCV", kind: "select", group: "Sorologias", options: SOROLOGIA_OPTIONS, description: "Campo vazio = sem registro. Não inferir negativo pela ausência." },
+  { key: "anti_hiv", label: "Sorologia para HIV", kind: "select", group: "Sorologias", options: SOROLOGIA_OPTIONS, description: "Campo vazio = sem registro. Não inferir negativo pela ausência." },
 ];
 
-export const CLINICAL_GROUPS = ["Dados gerais", "Comorbidades", "Síndrome CKM", "Doença renal", "Exame de urina (fita)", "Resumo"];
+export const CLINICAL_GROUPS = ["Dados gerais", "Comorbidades", "Síndrome CKM", "Doença renal", "Exame de urina (fita)", "Resumo", "Sorologias"];
 
 export function etiologiaLabel(v?: string | null): string {
   return ETIOLOGIAS.find((e) => e.value === v)?.label || v || "";
