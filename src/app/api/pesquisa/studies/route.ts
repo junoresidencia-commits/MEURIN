@@ -26,6 +26,7 @@ export async function POST(req: Request) {
   const filters: Filter[] = Array.isArray(body.filters) ? body.filters : [];
   const variables: string[] = Array.isArray(body.variables) ? body.variables.map(String) : [];
   const status: StudyStatus = "rascunho";
+  const sources = Array.isArray(body.sources) ? body.sources.map(String) : [];
   const study = await createStudy({
     doctorId,
     type,
@@ -35,6 +36,7 @@ export async function POST(req: Request) {
     variables,
     journal: body.journal ? String(body.journal) : null,
     status,
+    sources,
   });
   return NextResponse.json({ study }, { status: 201 });
 }

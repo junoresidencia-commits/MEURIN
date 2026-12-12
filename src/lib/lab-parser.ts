@@ -58,6 +58,12 @@ const SYNONYMS: Record<string, string> = {
   mg: "magnesio",
   bicarbonato: "bicarbonato",
   hco3: "bicarbonato",
+  "co2 total": "co2_total",
+  tco2: "co2_total",
+  "hco3 gasometria": "hco3_gasometria",
+  "ph arterial": "ph_arterial",
+  pco2: "pco2",
+  po2: "po2",
   // Metabólico
   hba1c: "hba1c",
   a1c: "hba1c",

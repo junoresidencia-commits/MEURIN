@@ -53,13 +53,7 @@ export default function PesquisaHubPage() {
 
           <PesquisaSectionNav />
 
-          <Link href="/medicos/pesquisa/primeira-consulta" className="panel mb-6 block border-[var(--border-gold)] transition hover:shadow-[var(--shadow-gold)]">
-            <p className="text-xs font-bold uppercase tracking-wider text-[var(--gold)]">Estudos</p>
-            <p className="font-display text-lg font-bold text-[var(--text)]">Primeira Consulta</p>
-            <p className="mt-1 text-sm text-[var(--text-muted)]">
-              Coorte automática da primeira consulta de cada paciente: exames que trouxe, investigação incompleta e doença avançada.
-            </p>
-          </Link>
+          <CatalogAndAsk />
 
           <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Metric n={cases.length} label="Casos interessantes" />
@@ -141,6 +135,157 @@ function StudyGroup({ title, items }: { title: string; items: StudyLite[] }) {
             </Link>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+function CatalogAndAsk() {
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [cards, setCards] = useState<{ id: string; letter: string; title: string; question: string; window: string; eligible: number; total: number }[]>([]);
+  const [ask, setAsk] = useState<{ n: number; total: number; withData: number; summary: string[]; catalogId: string | null; caveat: string } | null>(null);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    fetch("/api/pesquisa/plataforma")
+      .then((r) => r.json())
+      .then((d) => setCards(d.studies || []))
+      .catch(() => {});
+  }, []);
+
+  async function runAsk() {
+    setErr("");
+    setBusy(true);
+    try {
+      const res = await fetch("/api/pesquisa/plataforma/pergunta", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: q }),
+      });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Não foi possível interpretar a pergunta.");
+      setAsk({
+        n: d.n,
+        total: d.total,
+        withData: d.withData,
+        summary: d.parsed?.summary || [],
+        catalogId: d.parsed?.catalogId || null,
+        caveat: d.caveat || "",
+      });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Erro");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveAsk() {
+    if (!q.trim()) return;
+    setBusy(true);
+    try {
+      const parsedRes = await fetch("/api/pesquisa/plataforma/pergunta", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: q }),
+      });
+      const d = await parsedRes.json();
+      const draft = d.draft || {};
+      const res = await fetch("/api/pesquisa/studies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: draft.type || "projeto_livre",
+          title: draft.title || q.slice(0, 80),
+          question: q,
+          filters: draft.filters || [],
+          variables: draft.variables || [],
+          sources: draft.sources || [],
+        }),
+      });
+      const created = await res.json();
+      if (!res.ok) throw new Error(created.error || "Não foi possível salvar.");
+      router.push(`/medicos/pesquisa/estudos/${created.study.id}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Erro");
+      setBusy(false);
+    }
+  }
+
+  const WINDOW_LABEL: Record<string, string> = {
+    primeira: "1ª consulta",
+    acompanhamento: "Acompanhamento",
+    ambas: "Chegada e acompanhamento",
+  };
+
+  return (
+    <div className="mb-8 space-y-4">
+      <Link href="/medicos/pesquisa/primeira-consulta" className="panel block border-[var(--border-gold)] transition hover:shadow-[var(--shadow-gold)]">
+        <p className="text-xs font-bold uppercase tracking-wider text-[var(--gold)]">Estudo A (já existente)</p>
+        <p className="font-display text-lg font-bold text-[var(--text)]">Primeira Consulta</p>
+        <p className="mt-1 text-sm text-[var(--text-muted)]">
+          Coorte congelada na chegada: exames que trouxe, investigação incompleta e doença avançada. Pedidos posteriores não entram como dado da 1ª consulta.
+        </p>
+      </Link>
+
+      <div className="panel space-y-3">
+        <p className="text-xs font-bold uppercase tracking-wider text-[var(--gold)]">Pergunta em linguagem natural</p>
+        <p className="text-sm text-[var(--text-muted)]">
+          O sistema transforma a pergunta em filtros verificáveis e mostra quantos pacientes têm dados. Não calcula prevalência municipal.
+        </p>
+        <textarea
+          className="input-field min-h-[72px]"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Ex.: Qual a frequência de bicarbonato reduzido nos pacientes com DRC G3 a G5?"
+        />
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-gold" onClick={runAsk} disabled={busy || !q.trim()}>{busy ? "Analisando…" : "Ver quantos pacientes"}</button>
+          <button type="button" className="btn-ghost" onClick={saveAsk} disabled={busy || !q.trim()}>Salvar como estudo</button>
+        </div>
+        {err && <p className="text-sm text-[var(--danger)]">{err}</p>}
+        {ask && (
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-soft)] px-3 py-2 text-sm">
+            <p className="font-semibold text-[var(--text)]">{ask.n} paciente(s) batem os filtros · {ask.withData} com a variável medida · {ask.total} avaliados</p>
+            <ul className="mt-1 list-disc pl-5 text-xs text-[var(--text-muted)]">
+              {ask.summary.map((s) => <li key={s}>{s}</li>)}
+            </ul>
+            <p className="mt-2 text-xs text-amber-900">{ask.caveat}</p>
+            {ask.catalogId && (
+              <Link href={`/medicos/pesquisa/plataforma/${ask.catalogId}`} className="mt-2 inline-block text-sm font-semibold text-[var(--gold)]">
+                Abrir painel do estudo de catálogo →
+              </Link>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div>
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-[var(--gold)]">Catálogo do interior</p>
+            <h2 className="font-display text-xl font-extrabold text-[var(--text)]">Estudos independentes A–F</h2>
+          </div>
+          <Link href="/medicos/pesquisa/auditoria" className="text-sm font-semibold text-[var(--gold)]">Auditoria do banco →</Link>
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          {(cards.length ? cards : [
+            { id: "chegada", letter: "A", title: "Como o paciente chega ao nefrologista no interior", question: "", window: "primeira", eligible: 0, total: 0 },
+            { id: "drc", letter: "B", title: "DRC nos pacientes atendidos em Irecê e região", question: "", window: "acompanhamento", eligible: 0, total: 0 },
+            { id: "potassio", letter: "C", title: "Avaliação do potássio no interior", question: "", window: "ambas", eligible: 0, total: 0 },
+            { id: "bicarbonato", letter: "D", title: "Bicarbonato e distúrbios ácido-base", question: "", window: "ambas", eligible: 0, total: 0 },
+            { id: "pth", letter: "E", title: "PTH e metabolismo mineral-ósseo", question: "", window: "acompanhamento", eligible: 0, total: 0 },
+            { id: "sorologias", letter: "F", title: "Sorologias no interior", question: "", window: "ambas", eligible: 0, total: 0 },
+          ]).map((s) => (
+            <Link key={s.id} href={`/medicos/pesquisa/plataforma/${s.id}`} className="panel block transition hover:border-[var(--border-gold)]">
+              <p className="text-xs font-bold uppercase tracking-wider text-[var(--gold)]">Estudo {s.letter} · {WINDOW_LABEL[s.window] || s.window}</p>
+              <p className="font-display text-lg font-bold text-[var(--text)]">{s.title}</p>
+              {s.question ? <p className="mt-1 text-sm text-[var(--text-muted)]">{s.question}</p> : null}
+              <p className="mt-2 text-xs text-[var(--text-muted)]">{s.eligible ? `${s.eligible}/${s.total} elegíveis nesta amostra` : "Abrir painel"}</p>
+            </Link>
+          ))}
+        </div>
       </div>
     </div>
   );

@@ -448,6 +448,47 @@ export async function getClinicalNotes(
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** Evoluções de vários pacientes em consultas agrupadas (evita N+1 na pesquisa). */
+export async function getNotesByEmails(emails: string[]): Promise<Map<string, ClinicalNote[]>> {
+  const keys = Array.from(new Set(emails.map((e) => e.toLowerCase().trim()).filter(Boolean)));
+  const out = new Map<string, ClinicalNote[]>();
+  const ingest = (notes: ClinicalNote[]) => {
+    for (const n of notes) {
+      const arr = out.get(n.patientEmail) || [];
+      arr.push(n);
+      out.set(n.patientEmail, arr);
+    }
+  };
+  if (keys.length === 0) return out;
+  if (supabaseActive("clinical_notes")) {
+    const supabase = getSupabaseAdmin()!;
+    const CHUNK = 80;
+    let missing = false;
+    for (let i = 0; i < keys.length; i += CHUNK) {
+      const chunk = keys.slice(i, i + CHUNK);
+      const { data, error } = await supabase.from("clinical_notes").select("*").in("patient_email", chunk);
+      if (error) {
+        if (isMissingTableError(error)) {
+          missingTables.add("clinical_notes");
+          missing = true;
+          break;
+        }
+        throw error;
+      }
+      ingest((data ?? []).map((r) => mapNoteRow(r as Record<string, unknown>)));
+    }
+    if (!missing) {
+      for (const arr of out.values()) arr.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return out;
+    }
+  }
+  const file = await readFile();
+  const set = new Set(keys);
+  ingest(file.notes.filter((n) => set.has(n.patientEmail)));
+  for (const arr of out.values()) arr.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return out;
+}
+
 /* --------------------------- Documentos (receita / exame / relatório) --------------------------- */
 
 function mapDocumentRow(row: Record<string, unknown>): ClinicalDocument {
@@ -587,6 +628,50 @@ export async function getDocuments(
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
+/** Documentos de vários pacientes em consultas agrupadas (evita N+1 na pesquisa). */
+export async function getDocumentsByEmails(emails: string[]): Promise<Map<string, ClinicalDocument[]>> {
+  const keys = Array.from(new Set(emails.map((e) => e.toLowerCase().trim()).filter(Boolean)));
+  const out = new Map<string, ClinicalDocument[]>();
+  const ingest = (docs: ClinicalDocument[]) => {
+    for (const d of docs) {
+      const arr = out.get(d.patientEmail) || [];
+      arr.push(d);
+      out.set(d.patientEmail, arr);
+    }
+  };
+  if (keys.length === 0) return out;
+  if (supabaseActive("documents")) {
+    const supabase = getSupabaseAdmin()!;
+    const CHUNK = 80;
+    let missing = false;
+    for (let i = 0; i < keys.length; i += CHUNK) {
+      const chunk = keys.slice(i, i + CHUNK);
+      const { data, error } = await supabase
+        .from("documents")
+        .select("id,patient_email,doctor_id,doctor_name,type,title,body,shared_with_patient,created_at")
+        .in("patient_email", chunk);
+      if (error) {
+        if (isMissingTableError(error)) {
+          missingTables.add("documents");
+          missing = true;
+          break;
+        }
+        throw error;
+      }
+      ingest((data ?? []).map((r) => mapDocumentRow(r as Record<string, unknown>)));
+    }
+    if (!missing) {
+      for (const arr of out.values()) arr.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      return out;
+    }
+  }
+  const file = await readFile();
+  const set = new Set(keys);
+  ingest(file.documents.filter((d) => set.has(d.patientEmail)));
+  for (const arr of out.values()) arr.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return out;
+}
+
 /* --------------------------- Exames laboratoriais --------------------------- */
 
 export interface LabResult {
@@ -677,6 +762,51 @@ export async function getLabResults(email: string): Promise<LabResult[]> {
   return data.labs
     .filter((l) => l.patientEmail === normalized)
     .sort((a, b) => a.measuredAt.localeCompare(b.measuredAt));
+}
+
+/** Todos os exames de vários pacientes (série temporal) — janelas de pesquisa. */
+export async function getAllLabsByEmails(emails: string[]): Promise<Map<string, LabResult[]>> {
+  const keys = Array.from(new Set(emails.map((e) => e.toLowerCase().trim()).filter(Boolean)));
+  const out = new Map<string, LabResult[]>();
+  const ingest = (rows: LabResult[]) => {
+    for (const r of rows) {
+      const arr = out.get(r.patientEmail) || [];
+      arr.push(r);
+      out.set(r.patientEmail, arr);
+    }
+  };
+  if (keys.length === 0) return out;
+  if (supabaseActive("lab_results")) {
+    const supabase = getSupabaseAdmin()!;
+    const CHUNK = 80;
+    let missing = false;
+    for (let i = 0; i < keys.length; i += CHUNK) {
+      const chunk = keys.slice(i, i + CHUNK);
+      const { data, error } = await supabase
+        .from("lab_results")
+        .select("id,patient_email,doctor_id,test_key,value,unit,reference_range,origin,meta,measured_at,created_at")
+        .in("patient_email", chunk)
+        .order("measured_at", { ascending: true });
+      if (error) {
+        if (isMissingTableError(error)) {
+          missingTables.add("lab_results");
+          missing = true;
+          break;
+        }
+        throw error;
+      }
+      ingest((data ?? []).map((r) => mapLabRow(r as Record<string, unknown>)));
+    }
+    if (!missing) {
+      for (const arr of out.values()) arr.sort((a, b) => a.measuredAt.localeCompare(b.measuredAt));
+      return out;
+    }
+  }
+  const data = await readFile();
+  const keySet = new Set(keys);
+  ingest(data.labs.filter((l) => keySet.has(l.patientEmail)));
+  for (const arr of out.values()) arr.sort((a, b) => a.measuredAt.localeCompare(b.measuredAt));
+  return out;
 }
 
 /**
